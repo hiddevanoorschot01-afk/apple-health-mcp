@@ -13,6 +13,8 @@ const DASHBOARD = "https://claude.ai/artifact/KEHQuNifF2n9DmKmjoW9yA";
 // Name of this script in Scriptable; the refresh button runs it.
 const SCRIPT_NAAM = Script.name() || "Hybrid Training";
 const VERVERS_URL = "scriptable:///run/" + encodeURIComponent(SCRIPT_NAAM);
+// Apple does not share its sleep score with other apps, so this button asks you to type it in.
+const SLAAP_URL = VERVERS_URL + "?actie=slaapscore";
 
 const DOEL_KRACHT = 3, DOEL_RUNS = 3, DOEL_RUSTIG = 80;
 
@@ -25,6 +27,54 @@ async function healthSql(query) {
   const line = text.split("\n").find((l) => l.startsWith("data: "));
   const payload = JSON.parse(line ? line.slice(6) : text);
   return JSON.parse(payload.result.content[0].text);
+}
+
+function vandaagIso() {
+  const df = new DateFormatter(); df.dateFormat = "yyyy-MM-dd";
+  return df.string(new Date());
+}
+
+// Apple's sleep score you typed in today (null if not yet).
+async function laadAppleScore() {
+  const rows = await healthSql("select qty from metric_samples where metric_name = 'apple_slaapscore' and (date at time zone 'Europe/Amsterdam')::date = '" + vandaagIso() + "' order by date desc limit 1");
+  return rows.length && rows[0].qty != null ? Math.round(Number(rows[0].qty)) : null;
+}
+
+async function bewaarAppleScore(score) {
+  const off = -new Date().getTimezoneOffset();
+  const tz = (off >= 0 ? "+" : "-") + String(Math.floor(Math.abs(off) / 60)).padStart(2, "0") + String(Math.abs(off) % 60).padStart(2, "0");
+  const req = new Request(SERVER + "/api/ingest");
+  req.method = "POST";
+  req.headers = { "Content-Type": "application/json", "Authorization": "Bearer " + SLEUTEL };
+  req.body = JSON.stringify({ data: { metrics: [{ name: "apple_slaapscore", units: "score",
+    data: [{ date: vandaagIso() + " 12:00:00 " + tz, qty: score, source: "widget" }] }] } });
+  await req.loadString();
+  if (req.response.statusCode >= 300) throw new Error("server gaf " + req.response.statusCode);
+}
+
+async function vraagAppleScore() {
+  const a = new Alert();
+  a.title = "Slaapscore van Apple";
+  a.message = "Open de app Gezondheid of je Watch (Slaap) en neem je slaapscore van vannacht over.";
+  a.addTextField("bijv. 80");
+  a.addAction("Opslaan");
+  a.addCancelAction("Annuleer");
+  if ((await a.present()) === -1) return;
+  const score = parseInt(a.textFieldValue(0), 10);
+  const klaar = new Alert();
+  if (!(score >= 0 && score <= 100)) {
+    klaar.title = "Geen geldige score"; klaar.message = "Vul een getal van 0 tot 100 in.";
+  } else {
+    try {
+      await bewaarAppleScore(score);
+      klaar.title = "Opgeslagen: " + score;
+      klaar.message = "Je herstel wordt hiermee berekend. Voer je hem in vóór de ochtendronde (6:45 doordeweeks, 9:40 in het weekend), dan telt hij meteen mee; anders werkt de herkansing een uur later alles bij.";
+    } catch (e) {
+      klaar.title = "Opslaan mislukt"; klaar.message = e.message;
+    }
+  }
+  klaar.addAction("OK");
+  await klaar.present();
 }
 
 // Live: when the iPhone last sent data (shown in the footer).
@@ -156,7 +206,8 @@ function onderdelenBlok(w, d, max) {
 function vitalsRij(w, d, groot) {
   const v = w.addStack(); v.spacing = groot ? 12 : 10;
   vital(v, "Slaap", nl(d.slaap_u, 1) + " u");
-  vital(v, "Score", nl(d.slaapscore));
+  // Orange "?" until Apple's own score is in; tap the Slaapscore button to add it.
+  vital(v, "Score", d.slaapscore_bron === "apple" ? nl(d.slaapscore) : nl(d.slaapscore) + "?", d.slaapscore_bron === "apple" ? tekst : kleur.oranje);
   vital(v, "Slaap-HR", nl(d.slaap_hr), slaapHrKleur(d.slaap_hr));
   vital(v, "HRV", nl(d.hrv) + (groot ? " / " + nl(d.hrv_basis) : ""));
   if (groot) vital(v, "VO₂max", nl(d.vo2max, 1));
@@ -216,10 +267,12 @@ function voet(w, d, breedte) {
   }
   w.addSpacer(4);
   const rij = w.addStack(); rij.centerAlignContent();
-  const half = Math.floor((breedte - 10) / 2);
-  knop(rij, "↻  Ververs", VERVERS_URL, half);
-  rij.addSpacer(10);
-  knop(rij, "Dashboard  ›", DASHBOARD, half);
+  const derde = Math.floor((breedte - 16) / 3);
+  knop(rij, d.slaapscore_bron === "apple" ? "😴  Score ✓" : "😴  Score", SLAAP_URL, derde);
+  rij.addSpacer(8);
+  knop(rij, "↻  Ververs", VERVERS_URL, derde);
+  rij.addSpacer(8);
+  knop(rij, "Dashboard  ›", DASHBOARD, derde);
 }
 
 // ---------- widget sizes
@@ -250,9 +303,11 @@ function bouwWidget(d, size) {
     vitalsRij(w, d, false);
     w.addSpacer();
     const rij = w.addStack(); rij.centerAlignContent();
-    knop(rij, "↻  Ververs", VERVERS_URL, 143);
-    rij.addSpacer(10);
-    knop(rij, "Dashboard  ›", DASHBOARD, 143);
+    knop(rij, "😴  Score", SLAAP_URL, 92);
+    rij.addSpacer(8);
+    knop(rij, "↻  Ververs", VERVERS_URL, 92);
+    rij.addSpacer(8);
+    knop(rij, "Dashboard  ›", DASHBOARD, 92);
     return w;
   }
 
@@ -284,9 +339,18 @@ function foutWidget(msg) {
 
 let widget;
 const size = config.widgetFamily || "large";
+const params = (args && args.queryParameters) || {};
+if (!config.runsInWidget && params.actie === "slaapscore") await vraagAppleScore();
 try {
   const d = await laadSamenvatting();
   try { d.laatsteSync = await laadSync(); } catch (e) { d.laatsteSync = null; }
+  // Show Apple's score as soon as it is typed in; the recovery score follows at the next morning run.
+  if (d.slaapscore_bron !== "apple" && d.datum === vandaagIso()) {
+    try {
+      const a = await laadAppleScore();
+      if (a != null) { d.slaapscore = a; d.slaapscore_bron = "apple"; }
+    } catch (e) { /* keep the estimate */ }
+  }
   widget = bouwWidget(d, size);
 } catch (e) {
   widget = foutWidget("Kon de gegevens niet laden: " + e.message);

@@ -238,7 +238,7 @@ def main():
           'heart_rate_variability','resting_heart_rate','sleep_analysis','vo2_max',
           'active_energy','step_count','respiratory_rate','apple_sleeping_wrist_temperature',
           'heart_rate','dietary_energy','protein','weight_body_mass','body_mass','body_fat_percentage',
-          'apple_exercise_time','apple_stand_hour',
+          'apple_exercise_time','apple_stand_hour','apple_slaapscore',
           'waist_circumference')
         order by date""")
     raw_workouts = health_sql(args.url, f"""
@@ -269,11 +269,15 @@ def main():
         else:
             rest.append(m)
     metrics = rest + list(best.values())
+    apple_score = {}  # Apple's own sleep score, typed in via the widget (Apple does not share it with other apps)
     for m in metrics:
         name = m["metric_name"]
         t = local(parse_ts(m["date"]))
         q = num(m["qty"]) if m["qty"] is not None else num(m["avg"])
-        if name == "sleep_analysis":
+        if name == "apple_slaapscore":
+            if q is not None:
+                apple_score[t.date()] = q
+        elif name == "sleep_analysis":
             ex = m.get("extra") or {}
             end = ex.get("sleepEnd") or ex.get("inBedEnd")
             d = local(parse_ts(end)).date() if end else t.date()
@@ -454,6 +458,13 @@ def main():
             total = duur + onder + bed if bed is not None else (duur + onder) / 70 * 100
             row.update({"slaapscore": r(total, 0), "slaap_duur_pt": r(duur, 0), "slaap_onderbreking_pt": r(onder, 0),
                         "slaap_bedtijd_pt": r(bed, 0), "wakker_min": r(awake, 0)})
+        # Apple's own score wins: the estimate above is only a fallback until it is typed in.
+        row["slaapscore_schatting"] = row["slaapscore"]
+        row["slaapscore_bron"] = "schatting" if row["slaapscore"] is not None else None
+        dag = date.fromisoformat(row["datum"])
+        if dag in apple_score:
+            row["slaapscore"] = r(apple_score[dag], 0)
+            row["slaapscore_bron"] = "apple"
 
         # Readiness (0-100) as a sum of four parts, each against your own baseline:
         #   HRV last night vs 28-day normal         max 30  (15 at normal, ±7.5 per SD)
@@ -626,6 +637,7 @@ def main():
         "rhr_basis": t["rhr_basis"] or y.get("rhr_basis"),
         "slaap_u": t["slaap_u"] if t["slaap_u"] is not None else y.get("slaap_u"),
         "slaapscore": t["slaapscore"] if t["slaapscore"] is not None else y.get("slaapscore"),
+        "slaapscore_bron": t.get("slaapscore_bron") if t["slaapscore"] is not None else y.get("slaapscore_bron"),
         "slaap_hr": src.get("slaap_hr"), "adem": src.get("adem"), "adem_basis": src.get("adem_basis"),
         "slaap_hr_basis": src.get("slaap_hr_basis"),
         "herstel_hrv_pt": src.get("herstel_hrv_pt"), "herstel_slaap_hr_pt": src.get("herstel_slaap_hr_pt"),
@@ -670,7 +682,7 @@ def main():
             json.dump({"rows": rows, "meta": meta}, f, ensure_ascii=False, allow_nan=False)
     if args.push_summary:
         wk = week_rows[-1] if week_rows else {}
-        summary = {k: today_row[0][k] for k in ("herstel", "status", "advies", "uitleg", "hrv", "hrv_basis", "rhr", "rhr_basis", "slaap_u", "slaapscore", "acwr", "vo2max")}
+        summary = {k: today_row[0][k] for k in ("herstel", "status", "advies", "uitleg", "hrv", "hrv_basis", "rhr", "rhr_basis", "slaap_u", "slaapscore", "slaapscore_bron", "acwr", "vo2max")}
         summary.update({"datum": data_datum.isoformat(), "vers": vers, "week_km": wk.get("run_km"), "week_runs": wk.get("runs"),
                         "week_kracht": wk.get("kracht_sessies"), "week_rustig_pct": wk.get("rustig_pct")})
         summary["slaap_hr"] = today_row[0].get("slaap_hr")
