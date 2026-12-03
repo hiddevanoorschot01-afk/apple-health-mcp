@@ -357,6 +357,17 @@ def main():
             "m_per_slag": r(m_per_beat, 2), "hoogtemeters": r(w["elev"], 0), "inspanning": w["effort"],
         })
 
+    # Running inside a session the Watch logs without distance (Hyrox as "HIIT"): the
+    # profile's "loop_km_extra" ([{"datum", "km", "naam"}]) adds those km to that day's
+    # longest non-running session, which then also counts as a run in the week.
+    for extra in prof.get("loop_km_extra", []):
+        same_day = [w for w in workout_rows if w["datum"] == extra["datum"] and w["sport"] != "Hardlopen"]
+        if same_day:
+            w = max(same_day, key=lambda w: w["minuten"] or 0)
+            w["loop_km"] = extra["km"]
+            if extra.get("naam"):
+                w["naam"] = extra["naam"]
+
     # ---- daily rows with rolling baselines
     # Start at the first day with data, so empty days before it don't dilute the baselines.
     data_days = [d for d in by_day] + [date.fromisoformat(w["datum"]) for w in workout_rows]
@@ -549,6 +560,9 @@ def main():
             k["fietsen_min"] += mins
         else:
             k["overig_min"] += mins
+        if w.get("loop_km"):
+            k["runs"] += 1
+            k["run_km"] += w["loop_km"]
     first_week = (first - timedelta(days=first.weekday()))
     week_rows = []
     wk = first_week
@@ -587,7 +601,7 @@ def main():
     status = src.get("status") or ("onbekend" if ready is None else "oranje")
     reden = src.get("status_reden")
     week_start = today - timedelta(days=today.weekday())
-    kwaliteit_deze_week = sum(1 for w in workout_rows if w["sport"] == "Hardlopen"
+    kwaliteit_deze_week = sum(1 for w in workout_rows if (w["sport"] == "Hardlopen" or w.get("loop_km"))
                               and date.fromisoformat(w["datum"]) >= week_start and ((w["z4"] or 0) + (w["z5"] or 0)) >= 10)
     langste_4w = max([w["km"] or 0 for w in workout_rows if w["sport"] == "Hardlopen"
                       and date.fromisoformat(w["datum"]) >= today - timedelta(days=28)] + [0])
@@ -710,7 +724,7 @@ def main():
         for i, naam in enumerate(dagnamen):
             dag = week_start + timedelta(days=i)
             gedaan = [w for w in workout_rows if w["datum"] == dag.isoformat() and (w["minuten"] or 0) >= 15]
-            soorten = list(dict.fromkeys(kort.get(w["sport"], w["sport"]) for w in gedaan))
+            soorten = list(dict.fromkeys(w["naam"] if w.get("loop_km") else kort.get(w["sport"], w["sport"]) for w in gedaan))
             run_km = sum(w["km"] or 0 for w in gedaan if w["sport"] == "Hardlopen")
             tekst_dag = " + ".join(f"{x} {run_km:.0f}k".replace(".", ",") if x == "Run" and run_km else x for x in soorten)
             week_dagen.append({"dag": naam, "gedaan": bool(gedaan), "tekst": tekst_dag if gedaan else plan.get(naam, ""),
