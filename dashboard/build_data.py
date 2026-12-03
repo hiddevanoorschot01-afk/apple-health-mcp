@@ -150,7 +150,8 @@ def dedupe(workouts):
 
     - SportCity logs the whole gym visit. When a strength app (Motra) logged most of
       the strength time inside that visit, keep the app's session; otherwise keep the
-      visit as the strength session, minus any run/ride logged inside it.
+      visit as the strength session, minus any run/ride logged inside it (unless less
+      than 25 minutes remain: then the visit was that session plus changing time).
     - Two sessions that overlap for 80%+ of the shorter one (e.g. Strava copying
       Motra) are one session: keep the Apple Watch one, then Motra, then the rest,
       preferring a named sport over "Overig".
@@ -176,6 +177,8 @@ def dedupe(workouts):
         own = (v["end"] - v["start"]).total_seconds() - non_strength
         if strength_app >= 0.5 * own:
             continue  # the strength app already has this session
+        if inside and own < 25 * 60:
+            continue  # only changing/warm-up time left around a logged session (e.g. Hyrox)
         kept = [k for k in kept if not (k["sport"] == "Kracht" and overlap_s(v, k) > 0)]
         v = dict(v)
         v["duration_s"] = own
