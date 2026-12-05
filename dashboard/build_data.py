@@ -610,7 +610,9 @@ def main():
     streak = 0
     while (today - timedelta(days=streak + 1)).isoformat() in trained_days:
         streak += 1
-    rustdag = today.weekday() in prof.get("rustdagen", [])
+    # A rest day can be moved: "geen_rustdag" / "extra_rustdag" in the profile list ISO dates.
+    rustdag = ((today.weekday() in prof.get("rustdagen", []) and today.isoformat() not in prof.get("geen_rustdag", []))
+               or today.isoformat() in prof.get("extra_rustdag", []))
     max_rij = prof.get("max_dagen_achter_elkaar", 3)
 
     if ready is None:
