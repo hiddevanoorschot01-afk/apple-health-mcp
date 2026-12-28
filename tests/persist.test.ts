@@ -94,6 +94,24 @@ describe("persist", () => {
     expect(ex.totalSleep).toBeCloseTo(7.4);
   });
 
+  it("merges two sleep sessions of one night that arrive in the same payload", async () => {
+    const db = await makeTestDb();
+    const piece = (extra: Record<string, unknown>) => ({ date: "2026-06-02 00:00:00 +0100", source: "Watch", ...extra });
+    await persist(db, normalize({
+      data: { metrics: [{ name: "sleep_analysis", units: "hr", data: [
+          piece({ sleepStart: "2026-06-02 00:00:00 +0100", sleepEnd: "2026-06-02 02:00:00 +0100", core: 1, rem: 0.5, deep: 0.5, awake: 0, totalSleep: 2 }),
+          piece({ sleepStart: "2026-06-02 02:30:00 +0100", sleepEnd: "2026-06-02 07:30:00 +0100", core: 3, rem: 1, deep: 1, awake: 0, totalSleep: 5 }),
+        ] }],
+        workouts: [], ecg: [], stateOfMind: [], symptoms: [], medications: [], cycleTracking: [], heartRateNotifications: [] },
+    }));
+    const rows = await db.select().from(metricSamples);
+    expect(rows).toHaveLength(1);
+    const ex = rows[0].extra as Record<string, number | string>;
+    expect(ex.sleepStart).toBe("2026-06-02 00:00:00 +0100");
+    expect(ex.sleepEnd).toBe("2026-06-02 07:30:00 +0100");
+    expect(ex.totalSleep).toBeCloseTo(7);
+  });
+
   it("keeps the fuller sleep record when a re-sent piece overlaps it", async () => {
     const db = await makeTestDb();
     const send = (extra: Record<string, unknown>) => normalize({

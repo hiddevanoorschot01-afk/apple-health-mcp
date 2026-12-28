@@ -80,10 +80,18 @@ export function mergeSleep(
 
 export async function persist(db: Db, data: NormalizeResult): Promise<IngestSummary> {
   // One INSERT ... ON CONFLICT DO UPDATE may not touch the same row twice, so collapse
-  // duplicate keys within a payload first (the later point wins).
+  // duplicate keys within a payload first (the later point wins). Sleep is the exception:
+  // a night broken by a wake-up can come as two sessions with the same wake-up date in one
+  // payload, so those pieces are merged like pieces that arrive in separate payloads.
   const byKey = new Map<string, (typeof data.metricRows)[number]>();
   for (const r of data.metricRows) {
-    byKey.set(`${r.metricName}\u0000${r.date.toISOString()}\u0000${r.source ?? ""}`, r);
+    const key = `${r.metricName}\u0000${r.date.toISOString()}\u0000${r.source ?? ""}`;
+    const prev = byKey.get(key);
+    if (prev && r.metricName === "sleep_analysis") {
+      byKey.set(key, { ...r, extra: mergeSleep(prev.extra as Record<string, unknown> | null, r.extra as Record<string, unknown> | null) });
+    } else {
+      byKey.set(key, r);
+    }
   }
   const metricRows = [...byKey.values()];
   for (const r of metricRows) {
