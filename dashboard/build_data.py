@@ -378,7 +378,8 @@ def main():
     for d in days:
         b = by_day.get(d, {})
         hrv_vals = b.get("hrv_night") or b.get("hrv_all") or []
-        hrv = statistics.mean(hrv_vals) if hrv_vals else None
+        # Median, not mean: one stray reading (e.g. 216 ms right after waking) must not lift the night.
+        hrv = statistics.median(hrv_vals) if hrv_vals else None
         rhr = b.get("resting_heart_rate", [None])[-1] if b.get("resting_heart_rate") else None
         sl = b.get("sleep") or []
         sleep = deep = rem = core = awake = None
