@@ -112,6 +112,20 @@ describe("persist", () => {
     expect(ex.totalSleep).toBeCloseTo(7);
   });
 
+  it("merges two pieces of a night that share a few minutes at the seam", async () => {
+    const db = await makeTestDb();
+    const send = (extra: Record<string, unknown>) => normalize({
+      data: { metrics: [{ name: "sleep_analysis", units: "hr", data: [{ date: "2026-06-03 00:00:00 +0100", source: "Watch", ...extra }] }],
+        workouts: [], ecg: [], stateOfMind: [], symptoms: [], medications: [], cycleTracking: [], heartRateNotifications: [] },
+    });
+    await persist(db, send({ sleepStart: "2026-06-03 01:40:00 +0100", sleepEnd: "2026-06-03 02:52:00 +0100", core: 0.8, deep: 0.4, totalSleep: 1.2 }));
+    await persist(db, send({ sleepStart: "2026-06-03 02:50:00 +0100", sleepEnd: "2026-06-03 09:00:00 +0100", core: 3.5, rem: 2.5, totalSleep: 6 }));
+    const ex = (await db.select().from(metricSamples))[0].extra as Record<string, number | string>;
+    expect(ex.sleepStart).toBe("2026-06-03 01:40:00 +0100");
+    expect(ex.sleepEnd).toBe("2026-06-03 09:00:00 +0100");
+    expect(ex.totalSleep).toBeCloseTo(7.2);
+  });
+
   it("keeps the fuller sleep record when a re-sent piece overlaps it", async () => {
     const db = await makeTestDb();
     const send = (extra: Record<string, unknown>) => normalize({

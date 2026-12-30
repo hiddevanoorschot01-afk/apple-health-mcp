@@ -40,6 +40,7 @@ function chunk<T>(arr: T[], size: number): T[][] {
 // "since last sync" range Health Auto Export may send a night in pieces, each covering only
 // part of it. Merge instead of overwrite: pieces that do not overlap are added together
 // (earliest start, latest end, stage hours summed); overlapping ones keep the fuller piece.
+const MAX_SEAM_MS = 10 * 60 * 1000;
 const SLEEP_SUMS = ["rem", "core", "deep", "awake", "asleep", "inBed", "totalSleep"] as const;
 
 function when(v: unknown): Date | null {
@@ -61,8 +62,10 @@ export function mergeSleep(
   const ns = when(newExtra.sleepStart), ne = when(newExtra.sleepEnd);
   const total = (e: Record<string, unknown>) => (typeof e.totalSleep === "number" ? e.totalSleep : 0);
   if (!os || !oe || !ns || !ne) return total(newExtra) >= total(oldExtra) ? newExtra : oldExtra;
-  const overlap = ns < oe && os < ne;
-  if (overlap) return total(newExtra) >= total(oldExtra) ? newExtra : oldExtra;
+  // Two sessions of one night split by a short wake-up can share a few seconds or
+  // minutes at the seam. Only a real overlap means the same stretch was sent twice.
+  const overlapMs = Math.min(oe.getTime(), ne.getTime()) - Math.max(os.getTime(), ns.getTime());
+  if (overlapMs > MAX_SEAM_MS) return total(newExtra) >= total(oldExtra) ? newExtra : oldExtra;
   const first = os <= ns ? oldExtra : newExtra;
   const last = os <= ns ? newExtra : oldExtra;
   const merged: Record<string, unknown> = { ...last };
