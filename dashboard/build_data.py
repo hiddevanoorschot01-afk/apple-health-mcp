@@ -740,6 +740,10 @@ def main():
             soorten = list(dict.fromkeys(w["naam"] if w.get("loop_km") else kort.get(w["sport"], w["sport"]) for w in gedaan))
             run_km = sum(w["km"] or 0 for w in gedaan if w["sport"] == "Hardlopen")
             tekst_dag = " + ".join(f"{x} {run_km:.0f}k".replace(".", ",") if x == "Run" and run_km else x for x in soorten)
+            # A strength day keeps its planned name (Push, Benen A...) instead of just "Kracht".
+            plan_dag = str(plan.get(naam, "")).replace("✓", "").replace("*", "").strip()
+            if gedaan and all(w["sport"] == "Kracht" for w in gedaan) and plan_dag and not plan_dag.lower().startswith(("rust", "run", "lang", "–", "-")):
+                tekst_dag = plan_dag
             week_dagen.append({"dag": naam, "gedaan": bool(gedaan), "tekst": tekst_dag if gedaan else plan.get(naam, ""),
                                "vandaag": dag == today, "verleden": dag < today})
         summary["week_dagen"] = week_dagen
