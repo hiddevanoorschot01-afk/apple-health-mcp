@@ -8,7 +8,7 @@
 // Large shows everything; medium and small show the essentials.
 
 const SERVER = "https://apple-health-mcp-weld-iota.vercel.app";
-const SLEUTEL = "PLAK-HIER-JE-MCP_SECRET";
+const SLEUTEL = "PLAK-HIER-JE-MCP_SECRET".trim();
 const DASHBOARD = "https://claude.ai/artifact/KEHQuNifF2n9DmKmjoW9yA";
 // Name of this script in Scriptable; the refresh button runs it.
 const SCRIPT_NAAM = Script.name() || "Hybrid Training";
@@ -18,15 +18,26 @@ const SLAAP_URL = VERVERS_URL + "?actie=slaapscore";
 
 const DOEL_KRACHT = 3, DOEL_RUNS = 3, DOEL_RUSTIG = 80;
 
+// Reads the server's answer; says plainly what is wrong instead of a cryptic error.
+function leesAntwoord(req, text) {
+  const code = req.response && req.response.statusCode;
+  if (SLEUTEL.startsWith("PLAK-HIER")) throw new Error("je sleutel staat nog niet in het script (regel const SLEUTEL).");
+  if (code === 401 || code === 403) throw new Error("de server weigert je sleutel (" + code + "). Controleer of de sleutel in const SLEUTEL precies klopt, zonder spaties.");
+  const line = text.split("\n").find((l) => l.startsWith("data: "));
+  let payload;
+  try { payload = JSON.parse(line ? line.slice(6) : text); } catch (e) { throw new Error("onverwacht antwoord van de server (" + (code || "?") + "): " + String(text).slice(0, 80)); }
+  if (!payload.result) throw new Error("server: " + ((payload.error && payload.error.message) || JSON.stringify(payload).slice(0, 80)));
+  if (payload.result.isError) throw new Error("server: " + payload.result.content[0].text.slice(0, 100));
+  return JSON.parse(payload.result.content[0].text);
+}
+
 async function healthSql(query) {
   const req = new Request(SERVER + "/api/mcp");
   req.method = "POST";
   req.headers = { "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "Authorization": "Bearer " + SLEUTEL };
   req.body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "health_sql", arguments: { query } } });
   const text = await req.loadString();
-  const line = text.split("\n").find((l) => l.startsWith("data: "));
-  const payload = JSON.parse(line ? line.slice(6) : text);
-  return JSON.parse(payload.result.content[0].text);
+  return leesAntwoord(req, text);
 }
 
 function vandaagIso() {
@@ -97,9 +108,7 @@ async function laadSamenvatting() {
       "select date, qty, extra from metric_samples where metric_name = 'dashboard_samenvatting' order by date desc limit 1" } },
   });
   const text = await req.loadString();
-  const line = text.split("\n").find((l) => l.startsWith("data: "));
-  const payload = JSON.parse(line ? line.slice(6) : text);
-  const rows = JSON.parse(payload.result.content[0].text);
+  const rows = leesAntwoord(req, text);
   if (!rows.length) throw new Error("Nog geen samenvatting");
   const r = rows[0];
   const d = { ...r.extra, herstel: r.qty == null ? null : Math.round(Number(r.qty)) };
