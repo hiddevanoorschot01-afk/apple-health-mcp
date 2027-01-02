@@ -378,6 +378,10 @@ def main():
     for d in days:
         b = by_day.get(d, {})
         hrv_vals = b.get("hrv_night") or b.get("hrv_all") or []
+        # A single reading (e.g. one evening value when the watch was in Low Power Mode
+        # overnight) says little about the night: treat it as missing.
+        if len(hrv_vals) < 2:
+            hrv_vals = []
         # Median, not mean: one stray reading (e.g. 216 ms right after waking) must not lift the night.
         hrv = statistics.median(hrv_vals) if hrv_vals else None
         rhr = b.get("resting_heart_rate", [None])[-1] if b.get("resting_heart_rate") else None
@@ -503,7 +507,10 @@ def main():
         for k in ("hrv", "slaap_hr", "slaap", "belasting"):
             row[f"herstel_{k}_pt"] = r(delen[k][0], 0) if k in delen else None
         row["herstel"] = (r(100 * sum(v for v, _ in delen.values()) / sum(m for _, m in delen.values()), 0)
-                          if len(delen) >= 2 and ("hrv" in delen or "slaap_hr" in delen) else None)
+                          if len(delen) >= 2 and ("hrv" in delen or "slaap_hr" in delen or row["slaap_u"] is not None) else None)
+        # Sleep is in but no heart data at all (watch in Low Power Mode overnight): score on
+        # sleep and load alone rather than fall back to yesterday, and say so.
+        row["zonder_hartdata"] = row["herstel"] is not None and "hrv" not in delen and "slaap_hr" not in delen
         row.pop("hrv_sd_ln", None)
 
         # Morning status from the profile's rules (green / orange / red).
@@ -531,6 +538,8 @@ def main():
             redenen.append("lage herstelscore")
         else:
             row["status"] = "oranje"
+        if row.get("zonder_hartdata"):
+            redenen.append("geen hartslag/HRV gemeten (energiebesparing?)")
         row["status_reden"] = ", ".join(redenen) or None
 
     for row in daily:
@@ -651,7 +660,7 @@ def main():
 
     today_row = [{
         "datum": today.isoformat(), "data_van": data_datum.isoformat(), "vers": vers, "herstel": ready, "status": status, "advies": titel, "uitleg": tekst,
-        "hrv": t["hrv"] if t["hrv"] is not None else y.get("hrv"),
+        "hrv": t["hrv"] if t["hrv"] is not None or t.get("zonder_hartdata") else y.get("hrv"),
         "hrv_basis": t["hrv_basis"] or y.get("hrv_basis"),
         "rhr": t["rhr"] if t["rhr"] is not None else y.get("rhr"),
         "rhr_basis": t["rhr_basis"] or y.get("rhr_basis"),
