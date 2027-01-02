@@ -220,7 +220,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--url", default=os.environ.get("HEALTH_URL", DEFAULT_URL))
-    ap.add_argument("--days", type=int, default=120)
+    ap.add_argument("--days", type=int, default=None, help="only the last N days (default: everything since --since)")
+    ap.add_argument("--since", default="2026-10-01", help="first day kept, YYYY-MM-DD; history grows from here on")
     ap.add_argument("--today", help="YYYY-MM-DD, defaults to today in Europe/Amsterdam")
     ap.add_argument("--profiel", help="personal profile JSON (zones, status rules, races, nutrition phases)")
     ap.add_argument("--sessie", help="JSON with the day's chosen session {titel, onderdelen, waarom}")
@@ -233,7 +234,7 @@ def main():
         with open(args.profiel, encoding="utf-8") as f:
             prof = json.load(f)
     zone_bounds = prof.get("zones_ondergrens")
-    since = (today - timedelta(days=args.days)).isoformat()
+    since = (today - timedelta(days=args.days)).isoformat() if args.days else args.since
 
     metrics = health_sql(args.url, f"""
         select metric_name, date, qty, min, avg, extra from metric_samples
@@ -371,7 +372,7 @@ def main():
     # ---- daily rows with rolling baselines
     # Start at the first day with data, so empty days before it don't dilute the baselines.
     data_days = [d for d in by_day] + [date.fromisoformat(w["datum"]) for w in workout_rows]
-    first = max(min(data_days or [today]), today - timedelta(days=args.days))
+    first = max(min(data_days or [today]), date.fromisoformat(since))
     days = [first + timedelta(days=i) for i in range((today - first).days + 1)]
     daily = []
     vo2_last = None
